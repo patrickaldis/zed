@@ -212,6 +212,12 @@ pub struct TitleBar {
 
 impl Render for TitleBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let title_bar_settings = *TitleBarSettings::get_global(cx);
+
+        if !title_bar_settings.show {
+            return div().into_any_element();
+        }
+
         if self.multi_workspace.is_none() {
             if let Some(mw) = self
                 .workspace
@@ -225,7 +231,6 @@ impl Render for TitleBar {
             }
         }
 
-        let title_bar_settings = *TitleBarSettings::get_global(cx);
         let button_layout = title_bar_settings.button_layout;
         let is_git_enabled = ProjectSettings::get_global(cx).git.enabled.status;
 
