@@ -11785,7 +11785,7 @@ impl LspStore {
                         markdown: adapter.as_ref().and_then(|adapter| {
                             adapter.diagnostic_message_to_markdown(&diagnostic.message)
                         }),
-                        message: diagnostic.message.trim().to_string(),
+                        message: diagnostic.message.clone(),
                         group_id,
                         is_primary: true,
                         is_disk_based,
@@ -11813,7 +11813,7 @@ impl LspStore {
                                     markdown: adapter.as_ref().and_then(|adapter| {
                                         adapter.diagnostic_message_to_markdown(&info.message)
                                     }),
-                                    message: info.message.trim().to_string(),
+                                    message: info.message.clone(),
                                     group_id,
                                     is_primary: false,
                                     is_disk_based,
