@@ -626,6 +626,10 @@ actions!(
         HalfPageUp,
         /// Shows hover information for the symbol at cursor.
         Hover,
+        /// Shows only diagnostic hover information at cursor.
+        HoverDiagnostic,
+        /// Shows only type/documentation hover information at cursor.
+        HoverInfo,
         /// Increases indentation of selected lines.
         Indent,
         /// Inserts a UUID v4 at cursor position.

@@ -1,6 +1,6 @@
 use crate::{
     Anchor, AnchorRangeExt, DisplayPoint, DisplayRow, Editor, EditorSettings, EditorSnapshot,
-    GlobalDiagnosticRenderer, HighlightKey, Hover,
+    GlobalDiagnosticRenderer, HighlightKey, Hover, HoverDiagnostic, HoverInfo,
     display_map::{InlayOffset, ToDisplayPoint, is_invisible},
     editor_settings::EditorSettingsScrollbarProxy,
     hover_links::{InlayHighlight, RangeInEditor},
@@ -38,10 +38,43 @@ pub const MIN_POPOVER_LINE_HEIGHT: f32 = 4.;
 pub const POPOVER_RIGHT_OFFSET: Pixels = px(8.0);
 pub const HOVER_POPOVER_GAP: Pixels = px(10.);
 
+/// Controls which hover content to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoverFilter {
+    /// Show both diagnostic and info hovers (the default).
+    All,
+    /// Show only diagnostic hover.
+    DiagnosticOnly,
+    /// Show only LSP type/documentation hover.
+    InfoOnly,
+}
+
 /// Bindable action which uses the most recent selection head to trigger a hover
 pub fn hover(editor: &mut Editor, _: &Hover, window: &mut Window, cx: &mut Context<Editor>) {
     let head = editor.selections.newest_anchor().head();
-    show_hover(editor, head, true, window, cx);
+    show_hover(editor, head, true, HoverFilter::All, window, cx);
+}
+
+/// Bindable action which shows only type/documentation hover information
+pub fn hover_info(
+    editor: &mut Editor,
+    _: &HoverInfo,
+    window: &mut Window,
+    cx: &mut Context<Editor>,
+) {
+    let head = editor.selections.newest_anchor().head();
+    show_hover(editor, head, true, HoverFilter::InfoOnly, window, cx);
+}
+
+/// Bindable action which shows only diagnostic hover information
+pub fn hover_diagnostic(
+    editor: &mut Editor,
+    _: &HoverDiagnostic,
+    window: &mut Window,
+    cx: &mut Context<Editor>,
+) {
+    let head = editor.selections.newest_anchor().head();
+    show_hover(editor, head, true, HoverFilter::DiagnosticOnly, window, cx);
 }
 
 /// The internal hover action dispatches between `show_hover` or `hide_hover`
@@ -61,7 +94,7 @@ pub fn hover_at(
         if let Some(anchor) = anchor {
             editor.hover_state.hiding_delay_task = None;
             editor.hover_state.closest_mouse_distance = None;
-            show_hover(editor, anchor, false, window, cx);
+            show_hover(editor, anchor, false, HoverFilter::All, window, cx);
         } else if !editor.hover_state.visible() {
             editor.hover_state.info_task = None;
         } else {
@@ -107,7 +140,7 @@ pub fn show_keyboard_hover(
             None
         }
     }) {
-        show_hover(editor, anchor, false, window, cx);
+        show_hover(editor, anchor, false, HoverFilter::All, window, cx);
         return true;
     }
 
@@ -123,7 +156,7 @@ pub fn show_keyboard_hover(
             }
         })
     {
-        show_hover(editor, anchor, false, window, cx);
+        show_hover(editor, anchor, false, HoverFilter::All, window, cx);
         return true;
     }
 
@@ -272,6 +305,7 @@ fn show_hover(
     editor: &mut Editor,
     anchor: Anchor,
     ignore_timeout: bool,
+    filter: HoverFilter,
     window: &mut Window,
     cx: &mut Context<Editor>,
 ) -> Option<()> {
@@ -311,6 +345,8 @@ fn show_hover(
     let hover_popover_delay = EditorSettings::get_global(cx).hover_popover_delay.0;
     let all_diagnostics_active = editor.all_diagnostics_active();
     let active_group_id = editor.active_diagnostic_group_id();
+    let show_diagnostics = filter != HoverFilter::InfoOnly;
+    let show_info = filter != HoverFilter::DiagnosticOnly;
 
     let renderer = GlobalDiagnosticRenderer::global(cx);
     let task = cx.spawn_in(window, async move |this, cx| {
@@ -334,13 +370,17 @@ fn show_hover(
                 total_delay
             };
 
-            let hover_request = cx.update(|_, cx| provider.hover(&buffer, buffer_position, cx))?;
+            let hover_request = if show_info {
+                cx.update(|_, cx| provider.hover(&buffer, buffer_position, cx))?
+            } else {
+                None
+            };
 
             if let Some(delay) = delay {
                 delay.await;
             }
             let offset = anchor.to_offset(&snapshot.buffer_snapshot());
-            let local_diagnostic = if all_diagnostics_active {
+            let local_diagnostic = if !show_diagnostics || all_diagnostics_active {
                 None
             } else {
                 snapshot
@@ -438,27 +478,31 @@ fn show_hover(
                 this.hover_state.diagnostic_popover = diagnostic_popover;
             })?;
 
-            let invisible_char = if let Some(invisible) = snapshot
-                .buffer_snapshot()
-                .chars_at(anchor)
-                .next()
-                .filter(|&c| is_invisible(c))
-            {
-                let after = snapshot.buffer_snapshot().anchor_after(
-                    anchor.to_offset(&snapshot.buffer_snapshot()) + invisible.len_utf8(),
-                );
-                Some((invisible, anchor..after))
-            } else if let Some(invisible) = snapshot
-                .buffer_snapshot()
-                .reversed_chars_at(anchor)
-                .next()
-                .filter(|&c| is_invisible(c))
-            {
-                let before = snapshot.buffer_snapshot().anchor_before(
-                    anchor.to_offset(&snapshot.buffer_snapshot()) - invisible.len_utf8(),
-                );
+            let invisible_char = if show_info {
+                if let Some(invisible) = snapshot
+                    .buffer_snapshot()
+                    .chars_at(anchor)
+                    .next()
+                    .filter(|&c| is_invisible(c))
+                {
+                    let after = snapshot.buffer_snapshot().anchor_after(
+                        anchor.to_offset(&snapshot.buffer_snapshot()) + invisible.len_utf8(),
+                    );
+                    Some((invisible, anchor..after))
+                } else if let Some(invisible) = snapshot
+                    .buffer_snapshot()
+                    .reversed_chars_at(anchor)
+                    .next()
+                    .filter(|&c| is_invisible(c))
+                {
+                    let before = snapshot.buffer_snapshot().anchor_before(
+                        anchor.to_offset(&snapshot.buffer_snapshot()) - invisible.len_utf8(),
+                    );
 
-                Some((invisible, before..anchor))
+                    Some((invisible, before..anchor))
+                } else {
+                    None
+                }
             } else {
                 None
             };
@@ -500,12 +544,16 @@ fn show_hover(
                 })
             }
 
-            let doc_link_task = this
-                .update(cx, |editor, cx| {
-                    editor.document_links_at(buffer.clone(), buffer_position, cx)
-                })
-                .ok()
-                .flatten();
+            let doc_link_task = if show_info {
+                this
+                    .update(cx, |editor, cx| {
+                        editor.document_links_at(buffer.clone(), buffer_position, cx)
+                    })
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
             let doc_link_tooltips = match doc_link_task {
                 Some(task) => task
                     .await
