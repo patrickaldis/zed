@@ -104,7 +104,6 @@ impl Editor {
             .filter(move |entry| entry.range.start <= cursor)
             .filter(move |entry| severity.matches(entry.diagnostic.severity))
             .filter(|entry| entry.range.start != entry.range.end)
-            .filter(|entry| !entry.diagnostic.is_unnecessary)
     }
 
     fn diagnostics_after_cursor<'a>(
@@ -117,7 +116,6 @@ impl Editor {
             .filter(move |entry| entry.range.start >= cursor)
             .filter(move |entry| severity.matches(entry.diagnostic.severity))
             .filter(|entry| entry.range.start != entry.range.end)
-            .filter(|entry| !entry.diagnostic.is_unnecessary)
     }
 
     /// Attempts to expand the diagnostic at the current cursor position,
